@@ -5,8 +5,9 @@ questions against a System One model) — the same primitive that powers this pl
 ``/hyai task auto`` feature, generalized to arbitrary questions and state instead of one
 hardcoded task-classification call.
 
-Not coupled to Hermes internals: this module only needs ``HOSTYOURAI_API_KEY`` in the
-environment and plain stdlib networking, so it can be called from the plugin, from a
+Not coupled to Hermes internals: this module reads ``HOSTYOURAI_API_KEY`` through Hermes's
+published ``agent.secret_scope.get_secret`` when available (profile-correct), else from the
+environment when run outside Hermes, and uses plain stdlib networking, so it can be called from the plugin, from a
 skill's shell/Python snippet via ``terminal``/``execute_code``, or from an unrelated script.
 
     from hostyourai.decision_client import ask
@@ -70,7 +71,15 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def _api_key(env_var: str = "HOSTYOURAI_API_KEY") -> str:
-    key = os.environ.get(env_var, "").strip()
+    try:
+        from agent.secret_scope import get_secret
+    except ImportError:  # outside Hermes: the environment is the only source
+        key = os.environ.get(env_var, "").strip()
+    else:
+        try:
+            key = (get_secret(env_var) or "").strip()
+        except Exception as exc:  # unscoped read while multiplexing: fail closed, never use os.environ
+            raise DecisionError(f"no {env_var} set (secret scope: {type(exc).__name__})") from None
     if not key:
         raise DecisionError(f"no {env_var} set")
     return key

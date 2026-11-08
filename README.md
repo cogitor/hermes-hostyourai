@@ -121,8 +121,9 @@ it. Either way takes effect the next time the plugin loads (new session).
 Once enabled, any agent task running under this plugin can call HostYourAI's
 typed decision API directly, without going through `/hyai` or a chat model at
 all — useful for classify/score/route judgments inside your own scripts or
-other skills. Needs `HOSTYOURAI_API_KEY` in the environment (same key as the
-plugin).
+other skills. Needs `HOSTYOURAI_API_KEY` (same key as the plugin): inside Hermes it is
+read through the active profile's secret scope, outside Hermes from the
+environment.
 
 ```python
 from hostyourai.decision_client import ask, confidence_of
@@ -163,7 +164,9 @@ python3 scripts/run_skill_eval.py \
 
 - Requests to HostYourAI go to `https://hostyourai.com/api/v1` with your API
   key. With `hyai/auto` they also carry your task and policy. Nothing else is
-  sent anywhere. No telemetry.
+  sent anywhere. No telemetry. The key is read through Hermes's per-profile
+  secret scope, so a process serving several profiles uses the active
+  profile's key; the environment is only a fallback outside Hermes.
 - With `/hyai task auto`, each message makes one more request to
   `https://hostyourai.com/api/decision` with your key. It sends the first 200
   characters of your message and of your message before it, nothing else: no

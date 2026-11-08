@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.4.2 — profile-correct API key, no private imports
+- The API key is now read through Hermes's `agent.secret_scope.get_secret`, so a process
+  serving several profiles uses the active profile's key for `/hyai usage`, auto-classification
+  and `decision_client`. The environment is used only when `agent.secret_scope` is not
+  importable (running outside Hermes); an unscoped read fails closed.
+- `_private_chat` no longer imports the private `gateway.session_context.session_context_engaged`;
+  it decides from the published `get_session_env` values alone (nothing bound = local CLI).
+
 ## 0.4.1 — experimental hyai-decide skill
 - Adds the `hyai-decide` skill: a reusable pattern for cheap, bounded typed
   classify/score/route judgments (choice/score/noul) against HostYourAI's System One

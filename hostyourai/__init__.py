@@ -110,7 +110,7 @@ def _format_status(state: dict) -> str:
 def _private_chat() -> bool:
     """True for a DM, local interactive surface, or the dashboard; refuse all other contexts."""
     try:
-        from gateway.session_context import get_session_env, session_context_engaged
+        from gateway.session_context import get_session_env
 
         chat_type = (get_session_env("HERMES_SESSION_CHAT_TYPE") or "").strip().lower()
         if chat_type:
@@ -127,9 +127,8 @@ def _private_chat() -> bool:
             return source in _LOCAL_SOURCES
         if get_session_env("HERMES_SESSION_KEY"):
             return False  # messaging session of unknown type
-        # A plain CLI binds no gateway session. Do not infer otherwise from imported modules:
-        # the CLI may import gateway helpers while starting plugins.
-        return not session_context_engaged()
+        # Nothing bound: a plain CLI process. Decided from the published session env alone.
+        return True
     except Exception as exc:
         logger.debug("hyai: chat type undeterminable, refusing usage: %r", exc)
         return False
@@ -148,7 +147,21 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def _api_key() -> str:
-    return os.environ.get("HOSTYOURAI_API_KEY", "").strip()
+    """The key for the profile being served, read through Hermes's secret scope.
+
+    One Hermes process may serve several profiles, so ``os.environ`` could hold another
+    profile's key. The environment is used only when running outside Hermes (no
+    ``agent.secret_scope``). A scope error (unscoped read while multiplexing) fails closed.
+    """
+    try:
+        from agent.secret_scope import get_secret
+    except ImportError:
+        return os.environ.get("HOSTYOURAI_API_KEY", "").strip()
+    try:
+        return (get_secret("HOSTYOURAI_API_KEY") or "").strip()
+    except Exception as exc:
+        logger.debug("hyai: secret scope refused the key read: %s", type(exc).__name__)
+        return ""
 
 
 def _http_get(path: str) -> tuple[int, str, str]:

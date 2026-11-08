@@ -73,13 +73,11 @@ class PrivateChatRules(unittest.TestCase):
         ({"HERMES_SESSION_SOURCE": "telegram"}, False, False),
         ({"HERMES_SESSION_SOURCE": "kanban"}, False, False),
         ({}, False, True),  # plain CLI process, even if gateway modules were imported
-        ({}, True, False),  # gateway process whose session context was lost
     ]
 
     def stub_hermes(self, get_session_env, context_engaged=False):
         context = types.ModuleType("gateway.session_context")
         context.get_session_env = get_session_env
-        context.session_context_engaged = lambda: context_engaged
         names = ("gateway", "gateway.session_context", "gateway.run")
         saved = {name: sys.modules.get(name) for name in names}
         for name, module in saved.items():
