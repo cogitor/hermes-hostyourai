@@ -565,6 +565,25 @@ register_provider(hostyourai)
 # --- /hyai command -----------------------------------------------------------
 
 
+def _reset_routing(ctx) -> str:
+    failure = "HostYourAI: could not confirm the routing reset. Check /hyai status."
+    try:
+        options = {key: value for key, value in _saved_state(ctx).items() if key not in ("task", "policy")}
+        # Merging hosts retain omitted keys; replacing hosts need the other options copied over.
+        ctx.set_config(CONFIG_KEY, {**options, "task": None, "policy": None})
+        saved = ctx.get_config(CONFIG_KEY)
+    except Exception:
+        return failure  # Keep host errors and config values out of the reply.
+    if (
+        not isinstance(saved, dict)
+        or saved.get("task") is not None
+        or saved.get("policy") is not None
+        or any(key not in saved or saved[key] != value for key, value in options.items())
+    ):
+        return failure
+    return "HostYourAI routing cleared — hyai/auto decides per request."
+
+
 def register(ctx) -> None:
     global _ctx
     _ctx = ctx
@@ -589,6 +608,8 @@ def register(ctx) -> None:
             return _report_usage(ctx)
         if first == "help":
             return _USAGE
+        if first in ("off", "clear"):
+            return _reset_routing(ctx)
         state = dict(_saved_state(ctx))
 
         # /hyai no longer checks the chat's active model before reading or writing the
@@ -600,11 +621,6 @@ def register(ctx) -> None:
             status = _format_status(state)
             # No picker exists on text surfaces (Telegram), so bare /hyai also lists the choices.
             return status if parts else f"{status}\n\n{_USAGE}"
-
-        if first in ("off", "clear"):
-            # Keep any hand-set provider option (e.g. transport); only clear task/policy.
-            ctx.set_config(CONFIG_KEY, {"transport": state["transport"]} if state.get("transport") else {})
-            return "HostYourAI routing cleared — hyai/auto decides per request."
 
         if first == "task":
             if len(parts) < 2 or parts[1].lower() not in (*HYAI_TASKS, AUTO_TASK):

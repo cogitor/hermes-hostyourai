@@ -78,6 +78,18 @@ class FakeCtx:
         self.registered = {"args_hint": args_hint, "argument_mode": argument_mode}
 
 
+class MergingCtx(FakeCtx):
+    """Like Hermes 1.0.7, recursively merge dict writes but replace scalar values."""
+
+    def set_config(self, key, value):
+        def merge(previous, update):
+            if not isinstance(previous, dict) or not isinstance(update, dict):
+                return update
+            return {**previous, **{k: merge(previous.get(k), v) for k, v in update.items()}}
+
+        super().set_config(key, merge(self.get_config(key), value))
+
+
 class HyaiCommandTestCase(unittest.TestCase):
     def setUp(self):
         self.mod = _load_module()
@@ -170,21 +182,32 @@ class HyaiCommandTestCase(unittest.TestCase):
     # --- off / clear ---------------------------------------------------------
     def test_off_clears_task_and_policy(self):
         self.call("task code")
+        self.call("policy speed")
         self.call("off")
         state = self.ctx.get_config(self.mod.CONFIG_KEY, {})
-        self.assertNotIn("task", state)
-        self.assertNotIn("policy", state)
+        self.assertIsNone(state.get("task"))
+        self.assertIsNone(state.get("policy"))
 
     def test_off_preserves_config_only_transport(self):
         # Transport is set directly via config (simulated here), never via /hyai.
         self.ctx.set_config(self.mod.CONFIG_KEY, {"task": "code", "transport": "headers"})
         self.call("off")
-        self.assertEqual(self.ctx.get_config(self.mod.CONFIG_KEY, {}), {"transport": "headers"})
+        state = self.ctx.get_config(self.mod.CONFIG_KEY, {})
+        self.assertEqual(
+            {k: v for k, v in state.items() if k not in ("task", "policy")}, {"transport": "headers"}
+        )
+        self.assertIsNone(state.get("task"))
+        self.assertIsNone(state.get("policy"))
+        self.assertIn("not set", self.call("status"))
 
     def test_clear_is_alias_for_off(self):
         self.call("policy speed")
         self.call("clear")
-        self.assertEqual(self.ctx.get_config(self.mod.CONFIG_KEY, {}), {})
+        state = self.ctx.get_config(self.mod.CONFIG_KEY, {})
+        self.assertEqual({k: v for k, v in state.items() if k not in ("task", "policy")}, {})
+        self.assertIsNone(state.get("task"))
+        self.assertIsNone(state.get("policy"))
+        self.assertIn("not set", self.call("status"))
 
     # --- unknown / malformed input ---------------------------------------------------------
     def test_unknown_subcommand_shows_usage(self):
