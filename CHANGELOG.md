@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- `/hyai off` and `/hyai clear` now unset both routing hints across restarts on Hermes hosts
+  that merge plugin settings. They keep config-only options and report when the reset cannot
+  be confirmed.
 
 ## 0.4.2 — profile-correct API key, no private imports
 - The API key is now read through Hermes's `agent.secret_scope.get_secret`, so a process

@@ -17,7 +17,12 @@ than hyai/auto.
 - **R5** Shorthand `/hyai <word> [<word>]`: task and policy words in any order. At most one of
   each. Words are the exact task and policy values (no aliases). Any
   unknown word, or two of the same kind, saves nothing and shows usage.
-- **R6** `/hyai off` and `/hyai clear` remove task and policy. A hand-set `transport` stays.
+- **R6** `/hyai off` and `/hyai clear` persistently unset task and policy. An absent key and
+  an explicit null both mean unset: status shows no saved hint and subsequent requests carry
+  neither hint, including after restart. An unset task does not run the auto classifier.
+  Repeating either command leaves the settings unset. Config-only options (including a hand-set
+  `transport`) stay. If the write is denied or the saved reset cannot be confirmed, the command
+  reports failure without exposing config details.
 - **R8** An unknown subcommand shows usage and never changes the setting.
 - **R9** `/hyai help` shows usage. Works on any model.
 - **R10** The word "transport" never appears in any reply.

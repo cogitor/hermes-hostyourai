@@ -8,11 +8,12 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import test_decision_client
 import test_hyai_auto
 import test_hyai_router
-from test_hyai_router import FakeCtx, _load_module
+from test_hyai_router import FakeCtx, MergingCtx, _load_module
 from test_hyai_usage import BALANCE, FAKE_KEY, UsageTestCase, ok
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -77,11 +78,88 @@ class RoutingSpec(unittest.TestCase):
                 self.assertIn("Usage", self.call(args))
                 self.assertEqual(self.saved(), {"task": "summarise", "policy": "speed"})
 
-    def test_R6_off_and_clear_remove_task_and_policy_but_keep_transport(self):
+    def test_R6_off_and_clear_unset_task_and_policy_but_keep_transport(self):
+        for store in (FakeCtx, MergingCtx, test_hyai_auto.OldHermesCtx):
+            for word in ("off", "clear"):
+                with self.subTest(store=store.__name__, word=word):
+                    ctx = store()
+                    self.mod.register(ctx)
+                    call = ctx.handler
+                    assert call is not None
+                    options = {"transport": "headers", "example_option": {"enabled": False}}
+                    ctx.set_config(self.mod.CONFIG_KEY, options)
+                    ctx.handler("code speed")
+                    self.assertIn("task=code", ctx.handler("status"))
+                    self.assertIn("policy=speed", ctx.handler("status"))
+                    profile = self.mod.hostyourai
+                    self.assertEqual(
+                        profile.build_api_kwargs_extras(model="hyai/auto"),
+                        ({}, {"extra_headers": {"X-HYAI-Task": "code", "X-HYAI-Policy": "speed"}}),
+                    )
+                    for repeat in (False, True):
+                        with self.subTest(repeat=repeat):
+                            with patch.object(ctx, "set_config", wraps=ctx.set_config) as write:
+                                self.assertIn("cleared", call(word))
+                            write.assert_called_once()
+                            saved = ctx.get_config(self.mod.CONFIG_KEY)
+                            self.assertIsNone(saved.get("task"), saved)
+                            self.assertIsNone(saved.get("policy"), saved)
+                            for key, value in options.items():
+                                self.assertIn(key, saved)
+                                self.assertEqual(saved.get(key), value)
+                            self.assertIn("not set", ctx.handler("status"))
+                            self.assertEqual(profile.build_extra_body(model="hyai/auto"), {})
+                            self.assertEqual(profile.build_api_kwargs_extras(model="hyai/auto"), ({}, {}))
+
+    def test_R6_absent_and_explicit_null_both_read_as_unset(self):
+        for state in ({}, {"task": None, "policy": None}):
+            with self.subTest(state=state):
+                self.ctx.set_config(self.mod.CONFIG_KEY, state)
+                self.assertIn("not set", self.call("status"))
+                self.assertEqual(self.mod.hostyourai.build_extra_body(model="hyai/auto"), {})
+                self.assertEqual(self.mod.hostyourai.build_api_kwargs_extras(model="hyai/auto"), ({}, {}))
+
+    def test_R6_reset_reports_denied_or_unconfirmed_writes(self):
+        call = self.call
+        assert call is not None
+        state = {"task": "auto", "policy": "speed", "transport": "headers"}
+        detail = "invented private config detail"
         for word in ("off", "clear"):
-            self.ctx._store[self.mod.CONFIG_KEY] = {"task": "code", "policy": "cost", "transport": "headers"}
-            self.call(word)
-            self.assertEqual(self.saved(), {"transport": "headers"})
+            for outcome, saved in (
+                ("denied", PermissionError(detail)),
+                ("no-op", state),
+                ("partial reset", {"policy": "speed", "transport": "headers"}),
+                ("lost option", {"task": None, "policy": None}),
+                ("missing map", None),
+                ("read error", OSError(detail)),
+            ):
+                with self.subTest(word=word, outcome=outcome):
+                    denied = outcome == "denied"
+                    with (
+                        patch.object(self.ctx, "get_config", side_effect=[state, saved]) as read,
+                        patch.object(self.ctx, "set_config", side_effect=saved if denied else None) as write,
+                    ):
+                        reply = call(word)
+                    write.assert_called_once()
+                    self.assertEqual(read.call_count, 1 if denied else 2)
+                    self.assertIn("could not confirm", reply.lower())
+                    self.assertNotIn(detail, reply)
+                    self.assertNotIn("transport", reply.lower())
+
+    def test_R6_reset_aborts_when_the_initial_read_fails(self):
+        call = self.call
+        assert call is not None
+        detail = "invented private config detail"
+        for word in ("off", "clear"):
+            with self.subTest(word=word):
+                with (
+                    patch.object(self.ctx, "get_config", side_effect=OSError(detail)),
+                    patch.object(self.ctx, "set_config") as write,
+                ):
+                    reply = call(word)
+                write.assert_not_called()
+                self.assertIn("could not confirm", reply.lower())
+                self.assertNotIn(detail, reply)
 
     def test_R8_unknown_subcommand_shows_usage_and_changes_nothing(self):
         self.call("task code")

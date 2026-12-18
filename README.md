@@ -182,8 +182,10 @@ python3 scripts/run_skill_eval.py \
   with your key, only when you run it, never in a group chat, and it never
   follows a redirect. The result is kept in memory for a minute, not saved.
 - `/hyai` saves your choice in your Hermes `config.yaml`, under this plugin's own
-  settings. The command reads no other Hermes internal state — it no longer
-  checks which model the chat is on before accepting a change.
+  settings. `/hyai off` and `/hyai clear` unset the saved task and policy and
+  report if they can't verify the reset. The command reads no other Hermes
+  internal state — it no longer checks which model the chat is on before
+  accepting a change.
 - It never touches your system prompt, so prompt caching keeps working.
 
 ## Known limits

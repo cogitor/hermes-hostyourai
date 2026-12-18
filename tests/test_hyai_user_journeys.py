@@ -78,6 +78,7 @@ class JourneyTestCase(unittest.TestCase):
         self.mod = _load_module()
         self.ctx = FakeCtx()
         self.mod.register(self.ctx)
+        assert self.ctx.handler is not None
         self.hyai = self.ctx.handler  # the /hyai handler, call like self.hyai("task code")
         self.profile = self.mod.hostyourai
 
@@ -139,7 +140,13 @@ class JourneyTestCase(unittest.TestCase):
         self.ctx.set_config(self.mod.CONFIG_KEY, state)
 
         self.hyai("off")
-        self.assertEqual(self.ctx.get_config(self.mod.CONFIG_KEY, {}), {"transport": "headers"})
+        state = self.ctx.get_config(self.mod.CONFIG_KEY, {})
+        self.assertEqual(
+            {k: v for k, v in state.items() if k not in ("task", "policy")}, {"transport": "headers"}
+        )
+        self.assertIsNone(state.get("task"))
+        self.assertIsNone(state.get("policy"))
+        self.assertIn("not set", self.hyai("status"))
         # And it stays inert until task/policy are set again.
         self.assertEqual(self._api_extras(), ({}, {}))
 
