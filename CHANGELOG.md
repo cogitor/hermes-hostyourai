@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Add optional `/hyai pick task` and `/hyai pick policy` commands using Hermes's
+  choice API where available. The prompt explains profile-wide scope and auto
+  classification before selection. Without a valid choice, the commands show text
+  instructions and leave settings unchanged.
 
 ## 0.4.3
 - `/hyai off` and `/hyai clear` now unset both routing hints across restarts on Hermes hosts
