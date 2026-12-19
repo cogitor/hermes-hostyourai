@@ -4,6 +4,8 @@
 - `/hyai off` and `/hyai clear` now unset both routing hints across restarts on Hermes hosts
   that merge plugin settings. They keep config-only options and report when the reset cannot
   be confirmed.
+- Auto routing stops applying a cached task on the next request after `/hyai off`,
+  `/hyai clear`, or a switch to a manual task, even within the same turn.
 
 ## 0.4.2 — profile-correct API key, no private imports
 - The API key is now read through Hermes's `agent.secret_scope.get_secret`, so a process

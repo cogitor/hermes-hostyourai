@@ -64,11 +64,18 @@ user message (its `user_message` is the original text) and does the classifying.
 
 - **A1** `/hyai task auto` saves `auto` as the task like any other task value (R4). It is off
   until the user sets it. `/hyai off` clears it, and so does any other task value.
-- **A2** The hint is added only when the saved task is `auto` and the model is hyai/auto. The
-  policy is sent as usual.
-- **A3** The classifier runs once per user message, in `pre_llm_call`. The result is kept under the
-  turn id (not the session id, which Hermes can change when it compresses) and applied to every
-  model call of that turn. Only the latest few turns are kept.
+- **A2** The middleware adds the classified task only for the exact model `hyai/auto` and
+  only if the saved task is still `auto` when the request is processed. A completed settings
+  change applies to the next request, even within the same turn; it does not change requests
+  already processed. `off` and `clear` suppress both hints, a manual task takes precedence
+  over the cached classification, and a policy-only edit keeps the classification and sends
+  the new policy. If the middleware cannot read the settings, it leaves the provider-built
+  request unchanged.
+- **A3** The classifier runs once per eligible user message, in `pre_llm_call`. Only the latest
+  few results are kept, keyed by turn id (not session id, which Hermes can change when it
+  compresses). Later requests in that turn reuse the result without reclassifying, subject
+  to A2 even if classification finished after a settings change. A different or missing turn
+  id cannot use that result. The middleware does not mutate its input request.
 - **A4** It sends two texts: the first 200 characters of the user's message and the first 200
   characters of the user message before it (if any). Never assistant text, tool output or
   files. Prompts are not written to logs.

@@ -1,7 +1,7 @@
-"""Offline R6 regression against a pinned Hermes Agent checkout (see README.md here).
+"""Offline R6 and A2/A3 regressions against a pinned Hermes Agent checkout.
 
 Each scenario copies this checkout's plugin into a fresh temporary Hermes home.
-A second Python process reloads that same home to test persistence across restart.
+R6 also reloads the home in a second Python process to test restart persistence.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
@@ -28,6 +29,10 @@ REQUIRED_TESTS = {
     "test_real_plugin_context_merges_omitted_nested_keys",
     "test_clear_manual_task_and_policy",
     "test_off_stops_classification_on_the_next_message",
+    "test_A2_same_turn_off_suppresses_cached_task",
+    "test_A2_same_turn_clear_suppresses_cached_task",
+    "test_A2_same_turn_manual_task_wins",
+    "test_A2_same_turn_policy_edit_retains_cached_task",
     "test_wrong_host_source_is_rejected",
 }
 
@@ -98,27 +103,42 @@ def _probe(operation, source, dispatch):
             return dispatcher.invoke_plugin_command(handler, args, source="cli")
         return handler(args)
 
-    with patch.object(plugin, "_classify", return_value="legal") as classifier:
+    def invoke_hook(turn_id, session_id=None):
+        prompt = f"{PROMPT} ({turn_id})"
+        messages = [{"role": "user", "content": prompt}]
+        plugins.invoke_hook(
+            "pre_llm_call",
+            turn_id=turn_id,
+            session_id=session_id,
+            user_message=prompt,
+            conversation_history=messages,
+            model=MODEL,
+            platform="cli",
+        )
+        return messages
+
+    def build_request(messages, session_id=None):
+        context = {"model": MODEL, "session_id": session_id}
+        extra_body, extras = profile.build_api_kwargs_extras(**context)
+        request = {"model": MODEL, "messages": messages, **extras}
+        if body := {**profile.build_extra_body(**context), **extra_body}:
+            request["extra_body"] = body
+        return request
+
+    def route(request, turn_id, session_id=None):
+        return middleware.apply_llm_request_middleware(
+            request, turn_id=turn_id, session_id=session_id, model=MODEL, provider="hostyourai"
+        ).payload
+
+    def wire(request):
+        return {"body": request.get("extra_body", {}), "headers": request.get("extra_headers", {})}
+
+    same_turn = operation.startswith("same-turn:")
+    with patch.object(plugin, "_classify", return_value="chat" if same_turn else "legal") as classifier:
 
         def observe(turn_id):
             prev_calls = classifier.call_count
-            prompt = f"{PROMPT} ({turn_id})"
-            messages = [{"role": "user", "content": prompt}]
-            plugins.invoke_hook(
-                "pre_llm_call",
-                turn_id=turn_id,
-                user_message=prompt,
-                conversation_history=messages,
-                model=MODEL,
-                platform="cli",
-            )
-            _, extras = profile.build_api_kwargs_extras(model=MODEL)
-            request = {"model": MODEL, "messages": messages, **extras}
-            if body := profile.build_extra_body(model=MODEL):
-                request["extra_body"] = body
-            final = middleware.apply_llm_request_middleware(
-                request, turn_id=turn_id, model=MODEL, provider="hostyourai"
-            )
+            final = route(build_request(invoke_hook(turn_id)), turn_id)
             state = ctx.get_config(plugin.CONFIG_KEY, {})
             return {
                 "status": command("status"),
@@ -126,12 +146,39 @@ def _probe(operation, source, dispatch):
                 "policy": state.get("policy"),
                 "transport": state.get("transport"),
                 "fixture_option": state.get("fixture_option"),
-                "body": final.payload.get("extra_body", {}),
-                "headers": final.payload.get("extra_headers", {}),
+                **wire(final),
                 "classifier_calls": classifier.call_count - prev_calls,
             }
 
-        if operation == "merge-control":
+        if same_turn:
+            edit = operation.removeprefix("same-turn:")
+            turn_id, session_id, compressed = "invented-turn", "invented-session", "invented-compressed"
+            command("policy cost")
+            command("task auto")
+            messages = invoke_hook(turn_id, session_id)
+            before_request = build_request(messages, session_id)
+            before_provider = deepcopy(before_request)
+            before = route(before_request, turn_id, session_id)
+            # Compression changes the session ID, not the turn. No second user hook runs.
+            unchanged = route(build_request(messages, compressed), turn_id, compressed)
+            reply = command(edit)
+            status = command("status")
+            after_request = build_request(messages, compressed)
+            after_provider = deepcopy(after_request)
+            after = route(after_request, turn_id, compressed)
+            result = {
+                "before_provider": wire(before_provider),
+                "before": wire(before),
+                "unchanged_across_sessions": wire(unchanged),
+                "reply": reply,
+                "status": status,
+                "after_provider": wire(after_provider),
+                "after": wire(after),
+                "provider_requests_unchanged": before_request == before_provider
+                and after_request == after_provider,
+                "classifier_calls": classifier.call_count,
+            }
+        elif operation == "merge-control":
             # Independent of the slash handler: measure omission vs explicit null on the host's public API.
             key = "r6_merge_probe"
             ctx.set_config(key, {"nested": {"hint": "code", "option": "preserve"}})
@@ -301,6 +348,55 @@ class RoutingResetIntegration(unittest.TestCase):
     def test_off_stops_classification_on_the_next_message(self):
         self.assert_reset_round_trip("off", "auto", {"task": "legal", "policy": "speed"}, 1)
 
+    def assert_same_turn_edit(self, edit, reply, status, provider_hints, final_hints):
+        for transport in (None, "headers"):
+            with self.subTest(wire_format=transport or "body"):
+                observed = self.run_probe(self.fresh_home(transport), f"same-turn:{edit}")
+
+                def wire(hints, transport=transport):
+                    return {
+                        "body": {"hyai": hints} if transport is None and hints else {},
+                        "headers": {f"X-HYAI-{name.title()}": value for name, value in hints.items()}
+                        if transport == "headers"
+                        else {},
+                    }
+
+                self.assertEqual(observed["before_provider"], wire({"policy": "cost"}))
+                cached = wire({"task": "chat", "policy": "cost"})
+                self.assertEqual(observed["before"], cached, "initial cached classification")
+                self.assertEqual(
+                    observed["unchanged_across_sessions"], cached, "cached task after session change"
+                )
+                self.assertIn(reply, observed["reply"])
+                self.assertIn(status, observed["status"])
+                self.assertEqual(observed["after_provider"], wire(provider_hints), "provider after edit")
+                self.assertTrue(
+                    observed["provider_requests_unchanged"], "middleware mutated a provider request"
+                )
+                self.assertEqual(observed["classifier_calls"], 1, "classification count for the whole turn")
+                self.assertEqual(
+                    observed["after"], wire(final_hints), f"same-turn middleware after /hyai {edit}"
+                )
+
+    def test_A2_same_turn_off_suppresses_cached_task(self):
+        self.assert_same_turn_edit("off", "cleared", "not set", {}, {})
+
+    def test_A2_same_turn_clear_suppresses_cached_task(self):
+        self.assert_same_turn_edit("clear", "cleared", "not set", {}, {})
+
+    def test_A2_same_turn_manual_task_wins(self):
+        manual = {"task": "code", "policy": "cost"}
+        self.assert_same_turn_edit("task code", "task=code", "task=code", manual, manual)
+
+    def test_A2_same_turn_policy_edit_retains_cached_task(self):
+        self.assert_same_turn_edit(
+            "policy quality",
+            "policy=quality",
+            "task=auto",
+            {"policy": "quality"},
+            {"task": "chat", "policy": "quality"},
+        )
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -323,12 +419,14 @@ def main():
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(RoutingResetIntegration)
     methods = {test.id().rsplit(".", 1)[-1] for test in suite if isinstance(test, unittest.TestCase)}
     if missing := REQUIRED_TESTS - methods:
-        parser.error(f"Missing required R6 checks: {sorted(missing)}")
-    print(f"R6: pinned Hermes {args.revision}, command path={args.dispatch}", flush=True)
+        parser.error(f"Missing required integration checks: {sorted(missing)}")
+    print(f"R6 and A2/A3: pinned Hermes {args.revision}, command path={args.dispatch}", flush=True)
     test_count = suite.countTestCases()
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if result.testsRun != test_count or result.skipped or result.expectedFailures:
-        print("R6: every discovered check must run without skips or expected failures", file=sys.stderr)
+        print(
+            "Every discovered integration check must run without skips or expected failures", file=sys.stderr
+        )
         return 1
     return 0 if result.wasSuccessful() else 1
 
