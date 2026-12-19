@@ -193,6 +193,11 @@ python3 scripts/run_skill_eval.py \
   internal state — it no longer checks which model the chat is on before
   accepting a change.
 - It never touches your system prompt, so prompt caching keeps working.
+- If Hermes routes `hyai/auto` through the generic `custom` provider at the
+  HostYourAI base URL above, the plugin removes `reasoning_effort` from Chat
+  Completions requests. Only ASCII letter case in the scheme and hostname may
+  differ; the path must match exactly. It does not change the route, send another
+  request, or retry.
 
 ## Known limits
 
@@ -205,6 +210,18 @@ python3 scripts/run_skill_eval.py \
   the command. Direct text commands don't require picker support.
 
 ## Troubleshooting
+
+**`hyai/auto` returns HTTP 400 / code 3051 (`reasoning_effort is not enabled for this model`).**
+A named `providers.hostyourai` endpoint with an explicit `model.base_url` can
+make Hermes select `custom` instead of the plugin's native provider. To use the
+native profile, remove the named custom `providers.hostyourai` entry and clear
+the explicit `model.base_url` override for this route. Then select **HostYourAI**
+and `hyai/auto` with `hermes model`, using `HOSTYOURAI_API_KEY` for the native provider.
+Setting reasoning to `none` is not a workaround: the custom provider can still
+send it on the request. The filter only covers the `https://hostyourai.com/api/v1`
+Chat Completions route for `hyai/auto` when the plugin is enabled. Scheme and
+hostname may vary in ASCII letter case, but `/api/v1` is case-sensitive. It does
+not cover proxies, alternate paths, other models, or restore native routing hints.
 
 **`/hyai` is missing from Telegram's command menu.** Telegram limits how many
 commands the menu shows. Reserve a slot, restart, then reopen the chat:
