@@ -8,6 +8,7 @@ from __future__ import annotations
 import http.server
 import importlib.util
 import json
+import os
 import sys
 import threading
 import time
@@ -80,7 +81,7 @@ class DecisionClientTests(unittest.TestCase):
         self.enterContext(_no_scope())
         self.stub = Stub()
         self.addCleanup(self.stub.close)
-        env = mock.patch.dict("os.environ", {"HOSTYOURAI_API_KEY": FAKE_KEY})
+        env = mock.patch.dict(os.environ, {"HOSTYOURAI_API_KEY": FAKE_KEY})
         env.start()
         self.addCleanup(env.stop)
 
@@ -95,17 +96,17 @@ class DecisionClientTests(unittest.TestCase):
         self.assertEqual(self.stub.requests[-1]["body"]["model"], dc.DEFAULT_MODEL)
 
     def test_env_var_overrides_default_model(self):
-        with mock.patch.dict("os.environ", {"HOSTYOURAI_DECISION_MODEL": "hyai/some-newer-model"}):
+        with mock.patch.dict(os.environ, {"HOSTYOURAI_DECISION_MODEL": "hyai/some-newer-model"}):
             dc.ask({"q": {"type": "noul", "instructions": "x"}}, {}, url=self.stub.base)
         self.assertEqual(self.stub.requests[-1]["body"]["model"], "hyai/some-newer-model")
 
     def test_whitespace_only_env_model_falls_back_to_default(self):
-        with mock.patch.dict("os.environ", {"HOSTYOURAI_DECISION_MODEL": "   "}):
+        with mock.patch.dict(os.environ, {"HOSTYOURAI_DECISION_MODEL": "   "}):
             dc.ask({"q": {"type": "noul", "instructions": "x"}}, {}, url=self.stub.base)
         self.assertEqual(self.stub.requests[-1]["body"]["model"], dc.DEFAULT_MODEL)
 
     def test_explicit_model_overrides_env_var(self):
-        with mock.patch.dict("os.environ", {"HOSTYOURAI_DECISION_MODEL": "hyai/some-newer-model"}):
+        with mock.patch.dict(os.environ, {"HOSTYOURAI_DECISION_MODEL": "hyai/some-newer-model"}):
             dc.ask(
                 {"q": {"type": "noul", "instructions": "x"}},
                 {},
@@ -115,7 +116,7 @@ class DecisionClientTests(unittest.TestCase):
         self.assertEqual(self.stub.requests[-1]["body"]["model"], "hyai/explicit-choice")
 
     def test_missing_key_raises_without_a_network_call(self):
-        with mock.patch.dict("os.environ", clear=True):
+        with mock.patch.dict(os.environ, clear=True):
             with self.assertRaises(dc.DecisionError):
                 dc.ask({"q": {"type": "noul", "instructions": "x"}}, {}, url=self.stub.base)
         self.assertEqual(self.stub.requests, [])
@@ -277,7 +278,7 @@ class DecisionClientTests(unittest.TestCase):
             self.assertEqual(dc.confidence_of({"confidence": 0}), 0)
 
     def test_custom_env_var_name_is_honored(self):
-        with mock.patch.dict("os.environ", {"OTHER_KEY": FAKE_KEY}, clear=True):
+        with mock.patch.dict(os.environ, {"OTHER_KEY": FAKE_KEY}, clear=True):
             self.stub.reply = lambda body: (200, {"answers": {"q": {"noul": 0.5}}})
             dc.ask(
                 {"q": {"type": "noul", "instructions": "x"}},
@@ -289,7 +290,7 @@ class DecisionClientTests(unittest.TestCase):
             self.assertEqual(seen["auth"], f"Bearer {FAKE_KEY}")
 
     def test_whitespace_only_key_is_treated_as_missing(self):
-        with mock.patch.dict("os.environ", {"HOSTYOURAI_API_KEY": "   "}, clear=True):
+        with mock.patch.dict(os.environ, {"HOSTYOURAI_API_KEY": "   "}, clear=True):
             with self.assertRaises(dc.DecisionError):
                 dc.ask({"q": {"type": "noul", "instructions": "x"}}, {}, url=self.stub.base)
         self.assertEqual(self.stub.requests, [])
