@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.5.0
 - Add optional `/hyai pick task` and `/hyai pick policy` commands using Hermes's
   choice API where available. The prompt explains profile-wide scope and auto
   classification before selection. Without a valid choice, the commands show text
