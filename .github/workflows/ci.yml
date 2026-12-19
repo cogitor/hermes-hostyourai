@@ -82,16 +82,31 @@ jobs:
         run: bash tests_integration/run.sh "$HERMES_TAG" "$HERMES_REVISION" "$COMMAND_PATH" "$VALIDATE_PLUGIN"
 
   agent-loop:
-    name: agent-loop (current)
+    name: ${{ matrix.name }}
     # Use a hosted Linux image with unprivileged user namespaces; do not relax
     # AppArmor or use a privileged/unsandboxed fallback if Bubblewrap fails.
     runs-on: ubuntu-22.04
     timeout-minutes: 20
-    env:
-      # Keep these aligned with routing-reset (current).
-      HERMES_TAG: v1.0.7
-      HERMES_REVISION: 364f6582025d4c9c85690e1030924699f175b02d
-      COMMAND_PATH: dispatch
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep these aligned with the routing-reset pins.
+        include:
+          - name: agent-loop (current)
+            suite: agent-loop
+            tag: v1.0.7
+            revision: 364f6582025d4c9c85690e1030924699f175b02d
+            dispatch: dispatch
+          - name: chat-wire (current)
+            suite: chat-wire
+            tag: v1.0.7
+            revision: 364f6582025d4c9c85690e1030924699f175b02d
+            dispatch: dispatch
+          - name: chat-wire (floor)
+            suite: chat-wire
+            tag: v0.21.7
+            revision: 71d34bad1045610252eda02ee79549436896e784
+            dispatch: legacy
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,7 +122,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y bubblewrap
 
-      - name: Run the full offline agent-loop suite
+      - name: Run offline integration suite
         env:
+          HERMES_TAG: ${{ matrix.tag }}
+          HERMES_REVISION: ${{ matrix.revision }}
+          COMMAND_PATH: ${{ matrix.dispatch }}
+          SUITE: ${{ matrix.suite }}
           TMPDIR: ${{ runner.temp }}
-        run: bash tests_integration/run.sh "$HERMES_TAG" "$HERMES_REVISION" "$COMMAND_PATH" no agent-loop
+        run: bash tests_integration/run.sh "$HERMES_TAG" "$HERMES_REVISION" "$COMMAND_PATH" no "$SUITE"
