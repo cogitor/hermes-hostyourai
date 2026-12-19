@@ -79,14 +79,22 @@ user message (its `user_message` is the original text) and does the classifying.
 - **A4** It sends two texts: the first 200 characters of the user's message and the first 200
   characters of the user message before it (if any). Never assistant text, tool output or
   files. Prompts are not written to logs.
-- **A5** The request goes to the HostYourAI System One address with the same key as the router,
-  never anywhere else. Redirects are not followed. The answer body is capped.
+- **A5** The request goes only to the HostYourAI System One address using the router key of
+  the profile that started the classification, even when calls from different profiles overlap.
+  When Hermes provides scoped secret lookup, it is authoritative; the process environment must
+  not override or fill in its result. Older hosts without that API retain single-profile
+  environment lookup. Redirects are not followed. The answer body is capped; credentials are
+  not written to logs.
 - **A6** The question is a Choice over the eight task values. The task is used only if the chosen
   value is valid and its confidence is at least `hyai_auto.threshold` (default 0.8).
-- **A7** Anything else means task `chat`: any failure (see A13), a missing key, a confidence below
-  the threshold. No retry. On a Hermes without middleware support `/hyai` still works and auto is
-  not registered.
-- **A8** The time budget is `hyai_auto.timeout_ms` (default 1000) for the whole call, including steps the socket timeout does not cover (name lookup, a slow trickle).
+- **A7** Anything else means task `chat`: any failure (see A13), a missing key, or a confidence
+  below the threshold. If scoped lookup has no key or refuses the read, no classifier request
+  is made and no backoff starts. No retry. On a Hermes without middleware support `/hyai` still
+  works and auto is not registered.
+- **A8** The time budget is `hyai_auto.timeout_ms` (default 1000) for the whole call, including
+  steps the socket timeout does not cover (name lookup, a slow trickle). On timeout the turn
+  uses `chat`. Any still-running worker keeps the originating profile's credential scope even
+  after the caller leaves that scope. Late completion cannot replace the turn's fallback.
 - **A9** The model is `hyai_auto.model` (default `hyai/decider-2b`). Defaults are used when a setting
   is missing or not valid.
 - **A10** `/hyai` and `/hyai status` show `task=auto`, and the last result when there is one

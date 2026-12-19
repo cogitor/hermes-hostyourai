@@ -1,4 +1,4 @@
-"""Offline R6 and A2/A3 regressions against a pinned Hermes Agent checkout.
+"""Offline routing and classifier-scope regressions against a pinned Hermes Agent checkout.
 
 Each scenario copies this checkout's plugin into a fresh temporary Hermes home.
 R6 also reloads the home in a second Python process to test restart persistence.
@@ -11,6 +11,7 @@ import importlib.util
 import inspect
 import json
 import re
+import runpy
 import shutil
 import socket
 import subprocess
@@ -33,6 +34,13 @@ REQUIRED_TESTS = {
     "test_A2_same_turn_clear_suppresses_cached_task",
     "test_A2_same_turn_manual_task_wins",
     "test_A2_same_turn_policy_edit_retains_cached_task",
+    "test_A5_single_profile_with_real_secret_api",
+    "test_A5_single_profile_when_secret_api_is_absent",
+    "test_A5_scoped_key_wins_over_launch_environment",
+    "test_A5_overlapping_multiplexed_profiles_stay_isolated",
+    "test_A7_missing_scoped_key_never_uses_launch_key",
+    "test_A7_unscoped_multiplexed_read_refuses_launch_key",
+    "test_A8_timed_out_worker_retains_its_origin_scope",
     "test_wrong_host_source_is_rejected",
 }
 
@@ -81,6 +89,12 @@ def _probe(operation, source, dispatch):
     home = Path.cwd()
     if constants.get_hermes_home() != home:
         raise AssertionError("Expected the temporary Hermes home")
+    scoped = operation.startswith("scope:")
+    if scoped:
+        _host_module(source, "agent", "agent/__init__.py")
+        scope = _host_module(source, "agent.secret_scope", "agent/secret_scope.py")
+        if dispatch == "dispatch":
+            _host_module(source, "hermes_scope", "hermes_scope.py")
     plugins.discover_plugins()
     handler = plugins.get_plugin_command_handler("hyai")
     profile = providers.get_provider_profile("hostyourai")
@@ -132,6 +146,12 @@ def _probe(operation, source, dispatch):
 
     def wire(request):
         return {"body": request.get("extra_body", {}), "headers": request.get("extra_headers", {})}
+
+    if scoped:
+        scope_probe = runpy.run_path(str(Path(__file__).with_name("classifier_scope.py")))["probe"]
+        result = scope_probe(operation.removeprefix("scope:"), scope, ctx, plugin, invoke_hook, route, PROMPT)
+        _save_probe(home, result, attempts)
+        return
 
     same_turn = operation.startswith("same-turn:")
     with patch.object(plugin, "_classify", return_value="chat" if same_turn else "legal") as classifier:
@@ -208,6 +228,10 @@ def _probe(operation, source, dispatch):
         else:
             raise ValueError(f"Unknown probe operation: {operation}")
 
+    _save_probe(home, result, attempts)
+
+
+def _save_probe(home, result, attempts):
     if attempts:
         raise AssertionError(f"Unexpected network attempts: {attempts}")
     (home / "probe-result.json").write_text(json.dumps(result), encoding="utf-8")
@@ -259,6 +283,8 @@ class RoutingResetIntegration(unittest.TestCase):
                 "-B",
                 "-X",
                 f"pycache_prefix={home / 'empty-pycache'}",
+                "-X",
+                "thread_inherit_context=0",
                 str(Path(__file__).resolve()),
                 "--probe",
                 operation,
@@ -277,9 +303,11 @@ class RoutingResetIntegration(unittest.TestCase):
         result_path = home / "probe-result.json"
         result_path.unlink(missing_ok=True)
         child = self.spawn_probe(home, operation, self.source)
-        self.assertEqual(
-            child.returncode, 0, f"Probe setup/execution failed:\n{child.stdout}\n{child.stderr}"
+        # Do not forward classifier logs or tracebacks: a candidate could disclose input in them.
+        detail = (
+            "child output withheld" if operation.startswith("scope:") else f"{child.stdout}\n{child.stderr}"
         )
+        self.assertEqual(child.returncode, 0, f"Probe {operation} setup/execution failed: {detail}")
         return json.loads(result_path.read_text(encoding="utf-8"))
 
     def test_wrong_host_source_is_rejected(self):
@@ -397,6 +425,43 @@ class RoutingResetIntegration(unittest.TestCase):
             {"task": "chat", "policy": "quality"},
         )
 
+    def assert_scope(self, operation, *, lookups, requests, hints):
+        observed = self.run_probe(self.fresh_home(None), f"scope:{operation}")
+        self.assertEqual(
+            observed, {"lookups": lookups, "requests": requests, "hints": hints, "backed_off": False}
+        )
+
+    def test_A5_single_profile_with_real_secret_api(self):
+        self.assert_scope("single", lookups=["launch"], requests=[["one", "launch"]], hints=["reason"])
+
+    def test_A5_single_profile_when_secret_api_is_absent(self):
+        self.assert_scope("api-absent", lookups=[], requests=[["one", "launch"]], hints=["reason"])
+
+    def test_A5_scoped_key_wins_over_launch_environment(self):
+        self.assert_scope("scoped", lookups=["alpha"], requests=[["one", "alpha"]], hints=["code"])
+
+    def test_A5_overlapping_multiplexed_profiles_stay_isolated(self):
+        self.assert_scope(
+            "overlap",
+            lookups=["alpha", "beta"],
+            requests=[["one", "alpha"], ["two", "beta"]],
+            hints=["code", "legal"],
+        )
+
+    def test_A7_missing_scoped_key_never_uses_launch_key(self):
+        self.assert_scope("missing", lookups=["missing"], requests=[], hints=["chat"])
+
+    def test_A7_unscoped_multiplexed_read_refuses_launch_key(self):
+        self.assert_scope("refused", lookups=["refused"], requests=[], hints=["chat"])
+
+    def test_A8_timed_out_worker_retains_its_origin_scope(self):
+        self.assert_scope(
+            "late",
+            lookups=["alpha", "beta"],
+            requests=[["one", "alpha"], ["two", "beta"]],
+            hints=["chat", "legal", "chat", "legal"],
+        )
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -420,7 +485,7 @@ def main():
     methods = {test.id().rsplit(".", 1)[-1] for test in suite if isinstance(test, unittest.TestCase)}
     if missing := REQUIRED_TESTS - methods:
         parser.error(f"Missing required integration checks: {sorted(missing)}")
-    print(f"R6 and A2/A3: pinned Hermes {args.revision}, command path={args.dispatch}", flush=True)
+    print(f"R6 and A2/A3/A5/A7/A8: pinned Hermes {args.revision}, command path={args.dispatch}", flush=True)
     test_count = suite.countTestCases()
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if result.testsRun != test_count or result.skipped or result.expectedFailures:
