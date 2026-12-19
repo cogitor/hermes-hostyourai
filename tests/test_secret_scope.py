@@ -1,6 +1,7 @@
 """API key is read through Hermes's secret scope; the environment is a fallback outside Hermes."""
 
 import importlib.util
+import os
 import sys
 import types
 import unittest
@@ -46,7 +47,7 @@ class SecretScopeTests(unittest.TestCase):
 
     def test_scope_value_wins_over_launch_profile_environment(self):
         with (
-            mock.patch.dict("os.environ", {"HOSTYOURAI_API_KEY": LAUNCH}),
+            mock.patch.dict(os.environ, {"HOSTYOURAI_API_KEY": LAUNCH}),
             _stub_scope(lambda name, default=None: " scoped-key "),
         ):
             self.assertEqual(self.plugin._api_key(), "scoped-key")
@@ -54,7 +55,7 @@ class SecretScopeTests(unittest.TestCase):
 
     def test_scope_miss_is_not_filled_from_environment_by_the_plugin(self):
         with (
-            mock.patch.dict("os.environ", {"HOSTYOURAI_API_KEY": LAUNCH}),
+            mock.patch.dict(os.environ, {"HOSTYOURAI_API_KEY": LAUNCH}),
             _stub_scope(lambda name, default=None: None),
         ):
             self.assertEqual(self.plugin._api_key(), "")
@@ -65,14 +66,14 @@ class SecretScopeTests(unittest.TestCase):
         def boom(name, default=None):
             raise RuntimeError("UnscopedSecretError")
 
-        with mock.patch.dict("os.environ", {"HOSTYOURAI_API_KEY": LAUNCH}), _stub_scope(boom):
+        with mock.patch.dict(os.environ, {"HOSTYOURAI_API_KEY": LAUNCH}), _stub_scope(boom):
             self.assertEqual(self.plugin._api_key(), "")
             with self.assertRaises(self.client.DecisionError) as cm:
                 self.client._api_key()
             self.assertNotIn(LAUNCH, str(cm.exception))
 
     def test_outside_hermes_falls_back_to_environment(self):
-        with mock.patch.dict("os.environ", {"HOSTYOURAI_API_KEY": ENVKEY}), _no_scope():
+        with mock.patch.dict(os.environ, {"HOSTYOURAI_API_KEY": ENVKEY}), _no_scope():
             self.assertEqual(self.plugin._api_key(), "env-key")
             self.assertEqual(self.client._api_key(), "env-key")
 

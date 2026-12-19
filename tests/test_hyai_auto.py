@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import http.server
 import json
+import os
 import socket
 import threading
 import time
@@ -89,7 +90,7 @@ class AutoTestCase(unittest.TestCase):
         self.ctx = FakeCtx()
         self.mod.register(self.ctx)
         self.ctx.set_config(self.mod.CONFIG_KEY, {"task": "auto"})
-        env = mock.patch.dict("os.environ", {"HOSTYOURAI_API_KEY": FAKE_KEY})
+        env = mock.patch.dict(os.environ, {"HOSTYOURAI_API_KEY": FAKE_KEY})
         env.start()
         self.addCleanup(env.stop)
         self.turn = 0
@@ -288,7 +289,7 @@ class AutoSpec(AutoTestCase):
             self.assertEqual(len(self.stub.requests), 1)
 
     def test_A7_a_missing_key_or_a_dead_server_means_chat(self):
-        with mock.patch.dict("os.environ", clear=True):
+        with mock.patch.dict(os.environ, clear=True):
             self.assertEqual(self.task_sent(self.send()), "chat")
         self.assertEqual(self.stub.requests, [])
         self.mod._backoff_until = 0
@@ -510,7 +511,7 @@ class AutoSpec(AutoTestCase):
         self.assertEqual(self.task_sent(self.send()), "legal")
 
     def test_A13_a_missing_key_does_not_start_a_pause(self):
-        with mock.patch.dict("os.environ", clear=True):
+        with mock.patch.dict(os.environ, clear=True):
             self.send()
         self.assertEqual(self.task_sent(self.send()), "code")
 
