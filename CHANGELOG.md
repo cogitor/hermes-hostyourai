@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.5.2
+- Fix a Python 3.11 test setup failure by patching the environment directly
+  instead of resolving `os.environ` through the import system. Plugin behavior
+  is unchanged from 0.5.1.
+
 ## 0.5.1
 - Fix HostYourAI HTTP 400 (code 3051) when Hermes resolves `hyai/auto` as a custom
   provider at `https://hostyourai.com/api/v1`: omit `reasoning_effort` from the
