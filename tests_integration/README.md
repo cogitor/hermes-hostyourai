@@ -1,4 +1,4 @@
-# R6 and auto-task real-host integration gate
+# Routing, auto-task and chat compatibility integration gates
 
 The [CI workflow](../.github/workflows/ci.yml) holds the authoritative tag-to-commit pins:
 
@@ -16,6 +16,19 @@ runs only the full behavioral suite on the same current host pin. It shares the
 provisioning script, not the environment, and does not rerun the routing-reset or
 catalog checks. The four-host behavioral run is a pre-release check, not a second
 CI matrix.
+
+## Run the offline chat compatibility checks (R16/R17)
+
+CI runs `chat-wire (floor)` and `chat-wire (current)` independently. Both use
+the agent-loop Bubblewrap prerequisites below. Real Hermes turns reach the SDK's
+serialized HTTP request, intercepted locally to simulate error 3051. No live
+inference or credentials are needed. The floor checks named and bare custom
+routes; current also covers overrides, mixed-case hosts and non-target controls.
+
+```bash
+bash tests_integration/run.sh v0.21.7 71d34bad1045610252eda02ee79549436896e784 legacy no chat-wire
+bash tests_integration/run.sh v1.0.7 364f6582025d4c9c85690e1030924699f175b02d dispatch no chat-wire
+```
 
 ## Run locally
 
@@ -161,7 +174,8 @@ observation; it is neither a full run nor a statement of expected behavior.
 ## Roll the previous/current pins
 
 When adopting a new stable upstream release, move the current release to previous and
-pin the new current release in both the routing-reset matrix and the agent-loop job.
+pin the new current release in the routing-reset, agent-loop and chat-wire rows.
+Update `CURRENT` in `test_chat_compatibility.py` and rerun both chat-wire rows.
 Verify each tag from the official repository:
 
 ```bash
