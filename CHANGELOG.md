@@ -6,6 +6,8 @@
   be confirmed.
 - Auto routing stops applying a cached task on the next request after `/hyai off`,
   `/hyai clear`, or a switch to a manual task, even within the same turn.
+- Development checks now follow the pinned Hermes releases' Python range (`>=3.11,<3.15`):
+  Ruff and the local `uv` floor check target 3.11, and CI tests 3.11 through 3.14.
 
 ## 0.4.2 — profile-correct API key, no private imports
 - The API key is now read through Hermes's `agent.secret_scope.get_secret`, so a process
