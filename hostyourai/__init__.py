@@ -45,6 +45,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from contextvars import copy_context
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -381,7 +382,9 @@ def _classify_in_time(prompt: str, previous: str, settings: dict) -> str:
         except Exception as exc:
             result["error"] = exc
 
-    worker = threading.Thread(target=work, daemon=True)
+    # Keep Hermes's active profile secret scope, even if the caller times out.
+    context = copy_context()
+    worker = threading.Thread(target=context.run, args=(work,), daemon=True)
     worker.start()
     worker.join(settings["timeout_ms"] / 1000)
     if worker.is_alive():

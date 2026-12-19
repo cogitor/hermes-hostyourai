@@ -13,6 +13,7 @@ from unittest.mock import patch
 import test_decision_client
 import test_hyai_auto
 import test_hyai_auto_requests
+import test_hyai_auto_scope
 import test_hyai_router
 from test_hyai_router import FakeCtx, MergingCtx, _load_module
 from test_hyai_usage import BALANCE, FAKE_KEY, UsageTestCase, ok
@@ -29,6 +30,7 @@ class SpecCoverage(unittest.TestCase):
             + dir(UsageSpec)
             + dir(test_hyai_auto.AutoSpec)
             + dir(test_hyai_auto_requests.AutoRequestSpec)
+            + dir(test_hyai_auto_scope.AutoScopeSpec)
             + dir(DecideSkillSpec)
         )
         self.assertEqual(sorted(r for r in rules if f"test_{r}_" not in names), [])

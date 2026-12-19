@@ -1,4 +1,4 @@
-# R6 and A2/A3 real-host integration gate
+# R6 and auto-task real-host integration gate
 
 The [CI workflow](../.github/workflows/ci.yml) holds the authoritative tag-to-commit pins:
 
@@ -58,8 +58,24 @@ nothing; after `/hyai task code` it must preserve `code`; after `/hyai policy qu
 it must preserve cached `chat` with the new policy. The tests compare the provider's
 hints to the middleware output and check that the classifier ran only once.
 
-The classifier is stubbed before model I/O and each child fails on Python network
-socket activity. This is not a full chat or model API test.
+R6 and A2/A3 stub the classifier before model I/O. The A5/A7/A8 checks instead call
+the real classifier through the registered hook and inspect its task via the real
+middleware. Only HTTP is intercepted; an observing wrapper calls the host's real
+`get_secret` and synchronizes worker lookups for overlap and timeout cases. Each
+child rejects Python network socket activity and starts with an allowlisted
+environment and synthetic home. The scope probes run with automatic thread-context
+inheritance disabled, so a passing result does not depend on the Python build's default.
+
+The scope gate checks that a bound credential beats the launch environment, that
+an empty routed scope and an unbound multiplexed read both send nothing and do not
+start backoff, and that two overlapping multiplexed requests use their own profiles.
+A blocked worker must outlive its caller's budget, keep its original identity on
+completion, and leave the fallback and the next turn's hint intact. Single-profile
+environment lookup must work with the real API and when its import is unavailable.
+All four current pins ship `agent.secret_scope`, so only that last control masks
+the module import; it is not evidence from a pre-API Hermes release. Assertions
+compare fixture identity and turn labels, not classifier headers, credentials or prompts.
+These probes exercise the real hook and middleware, not the full chat loop or live inference.
 
 ## Roll the previous/current pins
 
