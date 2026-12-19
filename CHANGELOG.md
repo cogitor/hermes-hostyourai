@@ -1,11 +1,15 @@
 # Changelog
 
 ## Unreleased
+
+## 0.5.1
 - Fix HostYourAI HTTP 400 (code 3051) when Hermes resolves `hyai/auto` as a custom
   provider at `https://hostyourai.com/api/v1`: omit `reasoning_effort` from the
   outgoing Chat Completions request, including overrides in `extra_body`. Match
   the scheme and hostname irrespective of ASCII case, but keep `/api/v1`
   case-sensitive. Native requests, other routes, and routing hints are unchanged.
+- Isolate standalone tests from Hermes imports to prevent a Python 3.11 test
+  hang. The timeout recovery test now checks that both requests reach the server.
 
 ## 0.5.0
 - Add optional `/hyai pick task` and `/hyai pick policy` commands using Hermes's
