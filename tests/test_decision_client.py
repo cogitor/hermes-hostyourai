@@ -15,6 +15,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from test_secret_scope import _no_scope
+
 _MODULE_PATH = Path(__file__).resolve().parent.parent / "hostyourai" / "decision_client.py"
 
 
@@ -75,6 +77,7 @@ class Stub:
 
 class DecisionClientTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(_no_scope())
         self.stub = Stub()
         self.addCleanup(self.stub.close)
         env = mock.patch.dict("os.environ", {"HOSTYOURAI_API_KEY": FAKE_KEY})
