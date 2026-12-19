@@ -28,6 +28,27 @@ than hyai/auto.
 - **R10** The word "transport" never appears in any reply.
 - **R11** The saved setting is sent only to hyai/auto, by the provider profile (strict match).
   This is the only gate on hyai/auto in the whole plugin; `/hyai` itself has none.
+- **R12** Only `/hyai pick task` and `/hyai pick policy` request an interactive choice.
+  Like other commands, their words are case-insensitive and whitespace-separated. Missing,
+  unknown or extra picker arguments show usage without prompting or writing. Bare `/hyai`
+  and help advertise the picker; status, explicit values, missing-value help, shorthand,
+  off/clear, unknown commands and usage keep their existing behavior without prompting.
+  Command registration stays in `options` mode with an optional argument hint.
+- **R13** The synchronous handler uses Hermes's public `ctx.ask_choice(question, choices)`
+  only if callable. Task choices are exactly the explicit task values including `auto`; policy
+  choices are exactly the explicit policy values. Before selection, explain that the setting
+  applies to every chat on the profile, and disclose for `auto` that later eligible messages
+  are sent in part to HostYourAI for external classification (A4–A5). The picker itself makes
+  no model, classification or balance call and does not read credentials.
+- **R14** A missing/non-callable API, no answer (including unavailable surface, cancel or
+  timeout), an invalid answer or a host choice error returns usable text instructions for
+  `/hyai task <value>` or `/hyai policy <value>` as appropriate. No config write or echo of
+  untrusted answers or exceptions; no command fallthrough.
+- **R15** Only a returned value from the offered choices may be saved, like the equivalent
+  explicit-value command. Do not hold a lock while awaiting the answer. Use fresh routing
+  state after selection to preserve the other field and config-only options, including a
+  setting changed by another chat while the picker was open. If the fresh read raises, return
+  safe text without attempting a write or exposing the exception.
 
 ## Usage (`/hyai usage`)
 

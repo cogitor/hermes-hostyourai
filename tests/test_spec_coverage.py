@@ -14,6 +14,7 @@ import test_decision_client
 import test_hyai_auto
 import test_hyai_auto_requests
 import test_hyai_auto_scope
+import test_hyai_picker
 import test_hyai_router
 from test_hyai_router import FakeCtx, MergingCtx, _load_module
 from test_hyai_usage import BALANCE, FAKE_KEY, UsageTestCase, ok
@@ -194,6 +195,32 @@ class RoutingSpec(unittest.TestCase):
             with self.subTest(model=model):
                 self.assertEqual(profile.build_extra_body(model=model), {})
                 self.assertEqual(profile.build_api_kwargs_extras(model=model), ({}, {}))
+
+    def assert_picker_coverage(self, *names):
+        for name in names:
+            self.assertTrue(hasattr(test_hyai_picker.PickerTests, f"test_{name}"), name)
+
+    def test_R12_picker_opt_in_syntax_and_legacy_commands(self):
+        self.assert_picker_coverage(
+            "malformed_pick_shows_usage_without_prompting_or_writing",
+            "help_and_bare_command_advertise_both_pickers",
+            "legacy_commands_do_not_prompt_even_on_picker_hosts",
+        )
+
+    def test_R13_picker_public_api_enums_and_disclosures(self):
+        self.assert_picker_coverage("selection_offers_existing_enums_and_discloses_scope_and_auto")
+
+    def test_R14_picker_falls_back_without_writes_or_leaks(self):
+        self.assert_picker_coverage(
+            "missing_or_noncallable_api_falls_back_without_writing",
+            "no_answer_invalid_answer_and_choice_exceptions_do_not_write",
+        )
+
+    def test_R15_picker_uses_fresh_state_and_does_not_lock_during_prompt(self):
+        self.assert_picker_coverage(
+            "other_chat_can_change_sibling_setting_while_picker_waits",
+            "failed_fresh_read_after_answer_does_not_write",
+        )
 
 
 class UsageSpec(UsageTestCase):

@@ -25,6 +25,7 @@ no router to hint.
     /hyai status               same as above
     /hyai task <value>         set sticky task (see HYAI_TASKS), or `auto` to let a small model pick
     /hyai policy <value>       set sticky policy (see HYAI_POLICIES)
+    /hyai pick task|policy     choose a value interactively where available
     /hyai code cost            shorthand: task and/or policy in any order
     /hyai off | clear          remove the override, let hyai/auto decide alone
     /hyai usage                balance and this month's spend (private chat, CLI, or dashboard only)
@@ -67,18 +68,20 @@ HYAI_TASKS = (
 )
 HYAI_POLICIES = ("balanced", "speed", "cost", "quality")
 HYAI_DEFAULT_MODEL = "hyai/auto"
+AUTO_TASK = "auto"
+_ROUTING_VALUES = {"task": (*HYAI_TASKS, AUTO_TASK), "policy": HYAI_POLICIES}
 
 CONFIG_KEY = "hyai_routing"  # shared by the /hyai command and the provider profile below
 _USAGE = (
     "Usage: /hyai [status|task <value>|policy <value>|off|clear|usage]\n"
-    f"  task:   {'|'.join(HYAI_TASKS)}|auto\n"
+    "  choose: /hyai pick task or /hyai pick policy\n"
+    f"  task:   {'|'.join(_ROUTING_VALUES['task'])}\n"
     f"  policy: {'|'.join(HYAI_POLICIES)}\n"
     "  shorthand: /hyai code cost (a task and/or a policy, in any order)"
 )
 
 API_BASE = "https://hostyourai.com/api/v1"  # the only host the API key is ever sent to
 AUTO_BASE = "https://hostyourai.com/api/decision"  # same host: the System One API used by auto
-AUTO_TASK = "auto"
 AUTO_KEY = "hyai_auto"  # this plugin's settings for auto: model, threshold, timeout_ms, min_chars
 HYAI_DECIDE_ENABLED_KEY = "hyai_decide_enabled"  # bool; gates hyai-decide skill registration, default off
 _AUTO_CHARS = 200  # how much of each message is sent
@@ -598,6 +601,19 @@ def _reset_routing(ctx) -> str:
     return "HostYourAI routing cleared — hyai/auto decides per request."
 
 
+def _ask_routing_choice(ctx, field: str, values: tuple[str, ...]) -> str | None:
+    question = f"Choose a HostYourAI {field}. This applies to every chat on this Hermes profile."
+    if field == "task":
+        question += (
+            " Auto sends excerpts of later eligible messages to HostYourAI for external classification."
+        )
+    try:
+        ask = getattr(ctx, "ask_choice", None)
+        return ask(question, list(values)) if callable(ask) else None
+    except Exception:
+        return None  # A host error is equivalent to no selection; do not echo it.
+
+
 def register(ctx) -> None:
     global _ctx
     _ctx = ctx
@@ -624,6 +640,36 @@ def register(ctx) -> None:
             return _USAGE
         if first in ("off", "clear"):
             return _reset_routing(ctx)
+
+        picking = first == "pick"
+        if picking or first in _ROUTING_VALUES:
+            field = parts[1].lower() if picking and len(parts) == 2 else first
+            if field not in _ROUTING_VALUES:
+                return _USAGE
+            values = _ROUTING_VALUES[field]
+            fallback = f"Set it directly with /hyai {field} <value>. Values: {', '.join(values)}."
+            value = (
+                _ask_routing_choice(ctx, field, values)
+                if picking
+                else (parts[1].lower() if len(parts) > 1 else None)
+            )
+            if type(value) is not str or value not in values:
+                return fallback if picking else f"Unknown {field}.\n{_USAGE}"
+            try:
+                # Read only after the choice returns; other chats can change the same profile meanwhile.
+                state = {**_saved_state(ctx), field: value}
+            except Exception:
+                if not picking:
+                    raise
+                return fallback
+            try:
+                ctx.set_config(CONFIG_KEY, state)
+            except Exception:
+                if not picking:
+                    raise
+                return "HostYourAI: could not save the routing setting. Check /hyai status."
+            return _format_status(state)
+
         state = dict(_saved_state(ctx))
 
         # /hyai no longer checks the chat's active model before reading or writing the
@@ -633,22 +679,7 @@ def register(ctx) -> None:
         # provider profile above, at request time.
         if not parts or first == "status":
             status = _format_status(state)
-            # No picker exists on text surfaces (Telegram), so bare /hyai also lists the choices.
             return status if parts else f"{status}\n\n{_USAGE}"
-
-        if first == "task":
-            if len(parts) < 2 or parts[1].lower() not in (*HYAI_TASKS, AUTO_TASK):
-                return f"Unknown task.\n{_USAGE}"
-            state = {**state, "task": parts[1].lower()}
-            ctx.set_config(CONFIG_KEY, state)
-            return _format_status(state)
-
-        if first == "policy":
-            if len(parts) < 2 or parts[1].lower() not in HYAI_POLICIES:
-                return f"Unknown policy.\n{_USAGE}"
-            state = {**state, "policy": parts[1].lower()}
-            ctx.set_config(CONFIG_KEY, state)
-            return _format_status(state)
 
         # Shorthand: bare values in any order, at most one task and one policy.
         words = [p.lower() for p in parts]
@@ -673,6 +704,6 @@ def register(ctx) -> None:
         handler=_handle_hyai,
         description="HostYourAI: routing hints and balance",
         # must not start with "<": Hermes hides such commands from the Telegram menu
-        args_hint="[status|task|policy|usage|off|help] [value]",
+        args_hint="[status|task|policy|pick|usage|off|help] [value]",
         argument_mode="options",
     )

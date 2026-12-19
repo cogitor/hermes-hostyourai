@@ -63,6 +63,11 @@ Select HostYourAI and the model `hyai/auto`, then:
 Shorthand works too: `/hyai code cost` sets both. Use the exact task and policy
 words, in any order.
 
+`/hyai pick task` and `/hyai pick policy` ask Hermes to present the same choices
+interactively when available. If the picker is unavailable or you don't make a
+valid selection, nothing is changed and you get the direct text command instead.
+Bare `/hyai` still shows status and help as text.
+
 > **Experimental:** `/hyai task auto` lets a small HostYourAI model pick the task
 > for you. It is off until you enable it. See [Experimental](#experimental).
 
@@ -167,8 +172,8 @@ python3 scripts/run_skill_eval.py \
   sent anywhere. No telemetry. The key is read through Hermes's per-profile
   secret scope, so a process serving several profiles uses the active
   profile's key; the environment is only a fallback outside Hermes.
-- With `/hyai task auto`, each message makes one more request to
-  `https://hostyourai.com/api/decision` with your key. It sends the first 200
+- Setting the task to `auto` (by text or picker) can make one extra request per
+  eligible message to `https://hostyourai.com/api/decision` with your key. It sends the first 200
   characters of your message and of your message before it, nothing else: no
   replies, tool output or files. Those texts are never written to logs, and the
   request never follows a redirect.
@@ -182,7 +187,8 @@ python3 scripts/run_skill_eval.py \
   with your key, only when you run it, never in a group chat, and it never
   follows a redirect. The result is kept in memory for a minute, not saved.
 - `/hyai` saves your choice in your Hermes `config.yaml`, under this plugin's own
-  settings. `/hyai off` and `/hyai clear` unset the saved task and policy and
+  settings. The picker itself doesn't call HostYourAI or read credentials.
+  `/hyai off` and `/hyai clear` unset the saved task and policy and
   report if they can't verify the reset. The command reads no other Hermes
   internal state — it no longer checks which model the chat is on before
   accepting a change.
@@ -195,8 +201,8 @@ python3 scripts/run_skill_eval.py \
   to start the small model again; until then messages simply get `chat`.
 - Auto can add up to 1 second before the first model call of a message.
 - On Hermes older than 0.21.7, `/hyai` still works but auto does nothing.
-- `/hyai` with no arguments shows its options as text. Telegram buttons would
-  need support in Hermes itself.
+- Interactive choices depend on the Hermes version and how the client dispatches
+  the command. Direct text commands don't require picker support.
 
 ## Troubleshooting
 

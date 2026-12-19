@@ -1,4 +1,4 @@
-"""Offline routing and classifier-scope regressions against a pinned Hermes Agent checkout.
+"""Offline routing, classifier-scope and command-picker checks on pinned Hermes.
 
 Each scenario copies this checkout's plugin into a fresh temporary Hermes home.
 R6 also reloads the home in a second Python process to test restart persistence.
@@ -42,6 +42,13 @@ REQUIRED_TESTS = {
     "test_A7_unscoped_multiplexed_read_refuses_launch_key",
     "test_A8_timed_out_worker_retains_its_origin_scope",
     "test_wrong_host_source_is_rejected",
+    "test_R12_explicit_and_malformed_dispatch_without_prompt",
+    "test_R14_no_picker_surface_falls_back_without_writing",
+}
+DISPATCH_PICKER_TESTS = {
+    "test_picker_host_clarify_controls",
+    "test_R15_scripted_selection_saves_value_and_preserves_other_settings",
+    "test_R14_scripted_cancel_timeout_and_invalid_do_not_write",
 }
 
 
@@ -63,10 +70,13 @@ def _host_module(source, name, relative_path):
 def _probe(operation, source, dispatch):
     """Child only: real discovery, PluginContext, command and middleware; no model I/O."""
     attempts = []
+    picker = operation.startswith("picker:")
 
     def no_network(event, args):
-        if event in {"socket.connect", "socket.getaddrinfo", "socket.sendto"} or (
-            event == "socket.__new__" and args[1] in (socket.AF_INET, socket.AF_INET6)
+        # The gateway imports urllib3's unconnected IPv6 capability probe; allow
+        # bare sockets there, but still forbid DNS and actual I/O.
+        if event in {"socket.connect", "socket.getaddrinfo", "socket.sendto", "socket.sendmsg"} or (
+            not picker and event == "socket.__new__" and args[1] in (socket.AF_INET, socket.AF_INET6)
         ):
             attempts.append(event)
             raise AssertionError(f"Unexpected network activity: {event}")
@@ -116,6 +126,15 @@ def _probe(operation, source, dispatch):
         if dispatch == "dispatch":
             return dispatcher.invoke_plugin_command(handler, args, source="cli")
         return handler(args)
+
+    if picker:
+        picker_probe = runpy.run_path(str(Path(__file__).with_name("picker.py")))["probe"]
+
+        def host_module(name, relative_path):
+            return _host_module(source, name, relative_path)
+
+        _save_probe(home, picker_probe(operation, dispatch, host_module, ctx, plugin, command), attempts)
+        return
 
     def invoke_hook(turn_id, session_id=None):
         prompt = f"{PROMPT} ({turn_id})"
@@ -462,6 +481,94 @@ class RoutingResetIntegration(unittest.TestCase):
             hints=["chat", "legal", "chat", "legal"],
         )
 
+    def picker(self, lane, field, action="none"):
+        observed = self.run_probe(self.fresh_home("headers"), f"picker:{lane}:{field}:{action}")
+        self.assertEqual(
+            observed["before"], {"task": "code", "policy": "cost", "transport": "headers", **EXTRA_OPTIONS}
+        )
+        self.assertTrue(observed["reply"])
+        self.assertNotIn("transport", observed["reply"].lower())
+        return observed
+
+    def assert_fallback(self, field, observed):
+        valid_example = (
+            "chat|code|summarise|classify|extract|rag|legal|reason|auto"
+            if field == "task"
+            else ("balanced|speed|cost|quality")
+        )
+        self.assertEqual(observed["writes"], 0)
+        self.assertEqual(observed["after"], observed["before"])
+        self.assertNotIn("invented invalid choice", observed["reply"].lower())
+        self.assertRegex(observed["reply"], rf"/hyai\s+{field}\s+(?:<value>|(?:{valid_example})\b)")
+
+    def test_R12_explicit_and_malformed_dispatch_without_prompt(self):
+        lane = "legacy" if self.dispatch == "legacy" else "viewer"
+        explicit = self.picker(lane, "explicit")
+        self.assertEqual(explicit["prompts"], [])
+        self.assertEqual(explicit["writes"], 1)
+        self.assertEqual(explicit["after"], {**explicit["before"], "policy": "speed"})
+        self.assertIn("policy=speed", explicit["reply"])
+        malformed = self.picker(lane, "malformed")
+        self.assertEqual(malformed["prompts"], [])
+        self.assertEqual(malformed["writes"], 0)
+        self.assertEqual(malformed["after"], malformed["before"])
+        self.assertIn("Usage", malformed["reply"])
+
+    def test_R14_no_picker_surface_falls_back_without_writing(self):
+        lane = "legacy" if self.dispatch == "legacy" else "unbound"
+        for field in ("task", "policy"):
+            with self.subTest(field=field):
+                observed = self.picker(lane, field)
+                self.assertEqual(observed["prompts"], [])
+                self.assert_fallback(field, observed)
+
+    def test_picker_host_clarify_controls(self):
+        for lane, action, end, value in (
+            ("chat", "select", "resolved", "chosen"),
+            ("chat", "cancel", "cancelled", None),
+            ("viewer", "select", "resolved", "chosen"),
+            ("viewer", "timeout", "timeout", None),
+            ("viewer", "invalid", "resolved", None),
+        ):
+            with self.subTest(lane=lane, action=action):
+                observed = self.picker(lane, "control", action)
+                self.assertEqual(
+                    observed["prompts"], [{"question": "Fixture question", "choices": ["Shown label"]}]
+                )
+                self.assertEqual(observed["lifecycle"], [end])
+                self.assertEqual(observed["reply"], f"control={value}")
+                self.assertEqual(observed["writes"], 0)
+                self.assertEqual(observed["after"], observed["before"])
+
+    def test_R15_scripted_selection_saves_value_and_preserves_other_settings(self):
+        for lane, field, selected in (("chat", "task", "auto"), ("viewer", "policy", "quality")):
+            with self.subTest(lane=lane, field=field):
+                observed = self.picker(lane, field, "select")
+                self.assertEqual(len(observed["prompts"]), 1, "real gateway did not present a clarify choice")
+                self.assertEqual(observed["lifecycle"], ["resolved"])
+                self.assertIn(f"{field}={selected}", observed["reply"])
+                expected = {**observed["before"], field: selected}
+                writes = 1
+                if lane == "chat":
+                    self.assertEqual(len(observed["sibling"]), 1)
+                    self.assertIn("policy=quality", observed["sibling"][0])
+                    expected["policy"] = "quality"
+                    writes += 1
+                self.assertEqual(observed["after"], expected)
+                self.assertEqual(observed["writes"], writes)
+
+    def test_R14_scripted_cancel_timeout_and_invalid_do_not_write(self):
+        for lane, field, action, end in (
+            ("chat", "policy", "cancel", "cancelled"),
+            ("viewer", "task", "timeout", "timeout"),
+            ("viewer", "policy", "invalid", "resolved"),
+        ):
+            with self.subTest(lane=lane, action=action):
+                observed = self.picker(lane, field, action)
+                self.assertEqual(len(observed["prompts"]), 1, "real gateway did not present a clarify choice")
+                self.assertEqual(observed["lifecycle"], [end])
+                self.assert_fallback(field, observed)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -481,11 +588,22 @@ def main():
 
     RoutingResetIntegration.source = source
     RoutingResetIntegration.dispatch = args.dispatch
-    suite = unittest.defaultTestLoader.loadTestsFromTestCase(RoutingResetIntegration)
+    # Older pins have no clarify API or shared dispatcher; they must instead run
+    # the same text/explicit regressions against their real registered handler.
+    required = REQUIRED_TESTS | (DISPATCH_PICKER_TESTS if args.dispatch == "dispatch" else set())
+    suite = unittest.TestSuite(
+        test
+        for test in unittest.defaultTestLoader.loadTestsFromTestCase(RoutingResetIntegration)
+        if isinstance(test, unittest.TestCase)
+        and (args.dispatch == "dispatch" or test.id().rsplit(".", 1)[-1] not in DISPATCH_PICKER_TESTS)
+    )
     methods = {test.id().rsplit(".", 1)[-1] for test in suite if isinstance(test, unittest.TestCase)}
-    if missing := REQUIRED_TESTS - methods:
+    if missing := required - methods:
         parser.error(f"Missing required integration checks: {sorted(missing)}")
-    print(f"R6 and A2/A3/A5/A7/A8: pinned Hermes {args.revision}, command path={args.dispatch}", flush=True)
+    print(
+        f"Routing, auto-task and picker: pinned Hermes {args.revision}, command path={args.dispatch}",
+        flush=True,
+    )
     test_count = suite.countTestCases()
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if result.testsRun != test_count or result.skipped or result.expectedFailures:
