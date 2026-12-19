@@ -15,6 +15,7 @@ import unittest
 from unittest import mock
 
 from test_hyai_router import FakeCtx, _load_module
+from test_secret_scope import _no_scope
 
 FAKE_KEY = "not-a-real-credential-placeholder"
 LONG = "Please fix the failing unit test in my parser module."
@@ -79,6 +80,8 @@ class AutoTestCase(unittest.TestCase):
     """A loaded plugin on hyai/auto with task=auto, pointed at the stub."""
 
     def setUp(self):
+        # Keep classifier workers off the import lock for the optional Hermes module.
+        self.enterContext(_no_scope())
         self.stub = Stub()
         self.addCleanup(self.stub.close)
         self.mod = _load_module()
@@ -468,12 +471,19 @@ class AutoSpec(AutoTestCase):
         self.assertEqual(self.mod._backoff_until, kept)
 
     def test_A13_a_timeout_does_not_pause(self):
-        self.stub.reply = lambda body: (time.sleep(0.4), answer())[1]
+        def slow_first_reply(body):
+            if len(self.stub.requests) == 1:
+                time.sleep(0.4)
+            return answer()
+
+        self.stub.reply = slow_first_reply
         self.ctx.set_config("hyai_auto", {"timeout_ms": 100})
         self.assertEqual(self.task_sent(self.send()), "chat")
         self.assertEqual(self.mod._backoff_until, 0)
-        self.stub.reply = lambda body: answer()
+        # Only the first call is a deadline test; the next must actually reach the server.
+        self.ctx.set_config("hyai_auto", {})
         self.assertEqual(self.task_sent(self.send()), "code")
+        self.assertEqual(len(self.stub.requests), 2)
 
     def test_A13_a_dead_server_pauses(self):
         self.mod.AUTO_BASE = "http://127.0.0.1:1"

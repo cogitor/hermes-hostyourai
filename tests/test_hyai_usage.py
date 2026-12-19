@@ -15,6 +15,7 @@ import types
 import unittest
 
 from test_hyai_router import FakeCtx, _load_module
+from test_secret_scope import _no_scope
 
 FAKE_KEY = "not-a-real-credential-placeholder"
 BALANCE = {"balance": 12.34, "spend_month": 5.5, "auto_topup": False, "as_of": "2026-01-01T00:00:00Z"}
@@ -28,6 +29,7 @@ class UsageTestCase(unittest.TestCase):
     """A loaded plugin in a private chat, with a scripted /balance response."""
 
     def setUp(self):
+        self.enterContext(_no_scope())
         self.mod = _load_module()
         self.mod._private_chat = lambda: True
         self.response = ok(BALANCE)
@@ -222,6 +224,7 @@ class HttpLayerTests(unittest.TestCase):
     """The real `_http_get` against a local server (plain HTTP, through API_BASE)."""
 
     def setUp(self):
+        self.enterContext(_no_scope())
         self.mod = _load_module()
         self.addCleanup(os.environ.pop, "HOSTYOURAI_API_KEY", None)
         os.environ["HOSTYOURAI_API_KEY"] = FAKE_KEY
