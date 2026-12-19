@@ -1,4 +1,4 @@
-# R6 real-host integration gate
+# R6 and A2/A3 real-host integration gate
 
 The [CI workflow](../.github/workflows/ci.yml) holds the authoritative tag-to-commit pins:
 
@@ -9,7 +9,7 @@ The [CI workflow](../.github/workflows/ci.yml) holds the authoritative tag-to-co
 | Previous | v1.0.6 | Hermes `plugin_command_dispatch.invoke_plugin_command` |
 | Current | v1.0.7 | Hermes `plugin_command_dispatch.invoke_plugin_command` |
 
-Every row runs the full R6 suite; the `validate` row also runs
+Every row runs the full integration suite; the `validate` row also runs
 `hermes plugins validate hostyourai --install-deps`. The regular `scripts/check.sh`
 unit/lint/format/secret gate is unchanged.
 
@@ -49,8 +49,17 @@ config in a temporary home. The before controls show the host's nested merge beh
 the configured hints on the wire and the auto classifier being reached. Both `/hyai clear`
 and `/hyai off` are checked after reset, repeat and restart in both request formats. Each
 later observation uses a new turn and checks that no classifier runs, no hints are sent,
-and config-only options survive. The classifier is stubbed before model I/O and each
-child fails on Python network socket activity. This is not a full chat or model API test.
+and config-only options survive.
+
+The A2/A3 checks invoke the registered user hook once and build fresh requests before
+and after a synthetic session change, using the same turn ID. In both formats, the
+middleware first adds cached `chat`. After `/hyai off` or `/hyai clear` it must add
+nothing; after `/hyai task code` it must preserve `code`; after `/hyai policy quality`
+it must preserve cached `chat` with the new policy. The tests compare the provider's
+hints to the middleware output and check that the classifier ran only once.
+
+The classifier is stubbed before model I/O and each child fails on Python network
+socket activity. This is not a full chat or model API test.
 
 ## Roll the previous/current pins
 

@@ -449,12 +449,23 @@ def _on_user_message(
 
 def _on_llm_request(ctx, *, request=None, turn_id="", model="", **_ignored):
     """llm_request middleware: puts the task picked for this message into the request."""
+    if model != "hyai/auto" or not isinstance(request, dict) or not turn_id:
+        return None
     with _auto_lock:
         task = _turns.get(turn_id)
-    if not task or model != "hyai/auto" or not isinstance(request, dict):
+    if not task:
         return None
+
+    # A cached result can outlive a routing change made during the turn.
+    try:
+        state = _saved_state(ctx)
+    except Exception:
+        return None
+    if state.get("task") != AUTO_TASK:
+        return None
+
     request = dict(request)
-    if _saved_state(ctx).get("transport") == "headers":
+    if state.get("transport") == "headers":
         request["extra_headers"] = {**(request.get("extra_headers") or {}), "X-HYAI-Task": task}
     else:
         extra = dict(request.get("extra_body") or {})
