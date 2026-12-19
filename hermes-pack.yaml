@@ -1,9 +1,9 @@
 name: hyai-pack
 description: HostYourAI provider profile + /hyai task/policy routing command for Hermes Agent
 author: cogitor
-version: 0.4.3
+version: 0.5.0
 
 plugins:
   - repo: cogitor/hermes-hostyourai
-    ref: 665ebe881bd057a028fbf0aab9cc91330ac8735a
+    ref: 4242f4f0d25c79fe12010466e2320a6eb9ad8bd8
     subdir: hostyourai
