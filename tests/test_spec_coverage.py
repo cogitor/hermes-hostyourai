@@ -7,7 +7,9 @@ import re
 import threading
 import time
 import unittest
+from copy import deepcopy
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import test_decision_client
@@ -28,6 +30,7 @@ class SpecCoverage(unittest.TestCase):
         self.assertGreaterEqual(len(rules), 30)
         names = " ".join(
             dir(RoutingSpec)
+            + dir(ChatCompatibilitySpec)
             + dir(UsageSpec)
             + dir(test_hyai_auto.AutoSpec)
             + dir(test_hyai_auto_requests.AutoRequestSpec)
@@ -35,6 +38,155 @@ class SpecCoverage(unittest.TestCase):
             + dir(DecideSkillSpec)
         )
         self.assertEqual(sorted(r for r in rules if f"test_{r}_" not in names), [])
+
+
+class ChatCompatibilitySpec(unittest.TestCase):
+    def setUp(self):
+        self.mod = _load_module()
+        self.ctx = FakeCtx()
+        self.mod.register(self.ctx)
+        self.route = {
+            "provider": "custom",
+            "base_url": "https://hostyourai.com/api/v1",
+            "api_mode": "chat_completions",
+            "model": "hyai/auto",
+        }
+        self.request: dict[str, Any] = {
+            "model": "hyai/auto",
+            "messages": [{"role": "system", "content": "An invented system prompt."}],
+            "tools": [{"type": "function", "function": {"name": "invented_tool"}}],
+            "extra_body": {"hyai": {"policy": "quality"}, "unrelated": {"reasoning_effort": "keep"}},
+            "extra_headers": {"X-Example": "keep"},
+        }
+
+    def sent(self, request, **context):
+        before = deepcopy(request)
+        reply = self.ctx.middleware["llm_request"](request=request, **(self.route | context))
+        self.assertEqual(request, before)
+        return (reply or {}).get("request", request)
+
+    def test_R16_omits_reasoning_without_turn_or_routing_state(self):
+        for effort in ("none", "medium", None):
+            with self.subTest(effort=effort):
+                request = {**self.request, "reasoning_effort": effort}
+                self.assertEqual(self.sent(request), self.request)
+
+    def test_R16_omits_extra_body_copy_that_would_reach_wire(self):
+        body = {**self.request["extra_body"], "reasoning_effort": "high"}
+        for top in ({}, {"reasoning_effort": "medium"}):
+            with self.subTest(top=top):
+                request = {**self.request, **top, "extra_body": body}
+                self.assertEqual(self.sent(request), self.request)
+
+    def test_R16_omits_both_copies_with_explicit_matching_model_override(self):
+        body = {**self.request["extra_body"], "model": "hyai/auto"}
+        expected = {**self.request, "extra_body": body}
+        request = {
+            **expected,
+            "reasoning_effort": "medium",
+            "extra_body": {**body, "reasoning_effort": "high"},
+        }
+        self.assertEqual(self.sent(request), expected)
+
+    def test_R16_accepts_ascii_case_variations_only_in_scheme_and_host(self):
+        request = {
+            **self.request,
+            "reasoning_effort": "medium",
+            "extra_body": {**self.request["extra_body"], "reasoning_effort": "high"},
+        }
+        for base_url in (
+            "https://HostYourAI.com/api/v1",
+            "HtTpS://hostyourai.com/api/v1",
+            "HTTPS://HOSTYOURAI.COM/api/v1",
+        ):
+            with self.subTest(base_url=base_url):
+                self.assertEqual(self.sent(request, base_url=base_url), self.request)
+
+    def test_R17_does_not_normalize_other_url_components(self):
+        request = {
+            **self.request,
+            "reasoning_effort": "medium",
+            "extra_body": {**self.request["extra_body"], "reasoning_effort": "high"},
+        }
+        for base_url in (
+            "https://HostYourAI.com/API/v1",
+            "https://HostYourAI.com/api/V1",
+            "https://HostYourAI.com/api/v1/",
+            "https://HostYourAI.com:443/api/v1",
+            "https://invented@HostYourAI.com/api/v1",  # scan: allow (invented URL userinfo)
+            "https://HostYourAI.com@other.invalid/api/v1",  # scan: allow (invented URL userinfo)
+            "https://HostYourAI.com/api/v1?",
+            "https://HostYourAI.com/api/v1#",
+            " https://HostYourAI.com/api/v1",
+            "https://HostYourAI.com/api/v1\n",
+            "https://Host\tYourAI.com/api/v1",
+            "https://sub.HostYourAI.com/api/v1",
+            "https://hoſtyourai.com/api/v1",  # Unicode casefold maps long s to ASCII s.
+            "https://HostYourAI.com./api/v1",
+            "https://HostYourAI.com/%61pi/v1",
+            "https:/HostYourAI.com/api/v1",
+            "https://[HostYourAI.com/api/v1",
+            b"https://HostYourAI.com/api/v1",
+        ):
+            with self.subTest(base_url=base_url):
+                self.assertEqual(self.sent(request, base_url=base_url), request)
+
+    def test_R17_preserves_both_copies_with_nonmatching_model_override(self):
+        for model in ("hyai/auto-next", "", None):
+            with self.subTest(model=model):
+                request = {
+                    **self.request,
+                    "reasoning_effort": "medium",
+                    "extra_body": {**self.request["extra_body"], "model": model, "reasoning_effort": "high"},
+                }
+                self.assertEqual(self.sent(request), request)
+
+    def test_R17_leaves_other_routes_and_missing_route_data_unchanged(self):
+        request = {
+            **self.request,
+            "reasoning_effort": "medium",
+            "extra_body": {**self.request["extra_body"], "reasoning_effort": "high"},
+        }
+        for context in (
+            {"provider": "hostyourai"},
+            {"provider": "openrouter"},
+            {"base_url": "https://hostyourai.com.example.invalid/api/v1"},
+            {"base_url": "https://hostyourai.com/other/api/v1"},
+            {"base_url": "http://hostyourai.com/api/v1"},
+            {"base_url": "https://hostyourai.com:8443/api/v1"},
+            {"base_url": "https://hostyourai.com/api/v1?target=other"},
+            {"api_mode": "codex_responses"},
+            {"model": "hyai/auto-next"},
+            *({key: None} for key in self.route),
+        ):
+            with self.subTest(context=context):
+                self.assertEqual(self.sent(request, **context), request)
+        other_model = {**request, "model": "hyai/auto-next"}
+        self.assertEqual(self.sent(other_model), other_model)
+        override = {**other_model, "extra_body": {**request["extra_body"], "model": "hyai/auto"}}
+        self.assertEqual(self.sent(override), override)
+        reply = self.ctx.middleware["llm_request"](request=request, model="hyai/auto")
+        self.assertEqual((reply or {}).get("request", request), request)
+
+    def test_R17_already_compatible_request_is_preserved(self):
+        self.assertEqual(self.sent(self.request), self.request)
+
+    def test_R17_preserves_auto_task_in_both_hint_formats(self):
+        for transport in ("body", "headers"):
+            with self.subTest(transport=transport):
+                self.ctx.set_config(self.mod.CONFIG_KEY, {"task": "auto", "transport": transport})
+                with patch.object(self.mod, "_classify_in_time", return_value="code") as classify:
+                    self.ctx.hooks["pre_llm_call"](
+                        model="hyai/auto", user_message="Classify this invented question.", turn_id=transport
+                    )
+                    classify.assert_called_once()
+                request = {**self.request, "reasoning_effort": "medium"}
+                expected = deepcopy(self.request)
+                if transport == "body":
+                    expected["extra_body"]["hyai"]["task"] = "code"
+                else:
+                    expected["extra_headers"]["X-HYAI-Task"] = "code"
+                self.assertEqual(self.sent(request, turn_id=transport), expected)
 
 
 class RoutingSpec(unittest.TestCase):

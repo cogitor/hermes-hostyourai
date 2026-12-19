@@ -27,7 +27,7 @@ than hyai/auto.
 - **R9** `/hyai help` shows usage. Works on any model.
 - **R10** The word "transport" never appears in any reply.
 - **R11** The saved setting is sent only to hyai/auto, by the provider profile (strict match).
-  This is the only gate on hyai/auto in the whole plugin; `/hyai` itself has none.
+  `/hyai` itself has no model gate.
 - **R12** Only `/hyai pick task` and `/hyai pick policy` request an interactive choice.
   Like other commands, their words are case-insensitive and whitespace-separated. Missing,
   unknown or extra picker arguments show usage without prompting or writing. Bare `/hyai`
@@ -49,6 +49,25 @@ than hyai/auto.
   state after selection to preserve the other field and config-only options, including a
   setting changed by another chat while the picker was open. If the fresh read raises, return
   safe text without attempting a write or exposing the exception.
+
+## Chat Completions compatibility
+
+- **R16** Before sending each chat-completions request, omit `reasoning_effort` when Hermes
+  reports the resolved provider `custom` and a base URL matching `https://hostyourai.com/api/v1`.
+  Only the HTTPS scheme and `hostyourai.com` hostname may vary in ASCII letter case; the path
+  must be exactly `/api/v1`, case-sensitive. The route model, request kwargs model, and effective
+  wire model must all be exactly `hyai/auto`. The SDK merges `extra_body` over the kwargs body:
+  an explicitly matching `extra_body.model` still qualifies, and an absent override leaves the
+  kwargs model in effect. Remove `reasoning_effort` from both the request kwargs and `extra_body`,
+  regardless of value. Omission does not depend on routing settings, a classification, or a turn ID.
+  The plugin does not send or retry the call itself.
+- **R17** The compatibility filter changes no other request fields or inputs, never rewrites the
+  destination or changes credentials, and preserves existing routing and auto-task behavior.
+  It leaves both copies of `reasoning_effort` untouched when route information is absent or
+  nonmatching, or when `extra_body` explicitly overrides the model with a nonmatching value,
+  including an empty string or null. No other URL normalization is allowed: reported base URLs
+  with ports, userinfo, queries, fragments, whitespace, lookalike hosts, subdomains, or other
+  paths do not qualify. Native `hostyourai`, other modes and other models are outside this filter.
 
 ## Usage (`/hyai usage`)
 

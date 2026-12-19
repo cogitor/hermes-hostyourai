@@ -46,6 +46,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
 from contextvars import copy_context
 from datetime import datetime
 from pathlib import Path
@@ -453,8 +454,8 @@ def _on_user_message(
         _last_auto = (task, fallback)
 
 
-def _on_llm_request(ctx, *, request=None, turn_id="", model="", **_ignored):
-    """llm_request middleware: puts the task picked for this message into the request."""
+def _apply_auto_task(ctx, *, request=None, turn_id="", model="", **_ignored):
+    """Put the task picked for this message into the request."""
     if model != "hyai/auto" or not isinstance(request, dict) or not turn_id:
         return None
     with _auto_lock:
@@ -477,6 +478,44 @@ def _on_llm_request(ctx, *, request=None, turn_id="", model="", **_ignored):
         extra = dict(request.get("extra_body") or {})
         extra["hyai"] = {**(extra.get("hyai") or {}), "task": task}
         request["extra_body"] = extra
+    return {"request": request}
+
+
+def _on_llm_request(ctx, *, request=None, provider=None, base_url=None, api_mode=None, model="", **context):
+    auto = _apply_auto_task(ctx, request=request, model=model, **context)
+    if auto is not None:
+        request = auto["request"]
+
+    # A named endpoint can resolve as custom and bypass the native HostYourAI profile.
+    # Compare the reported URL literally except for ASCII case in its scheme and hostname.
+    path_start = API_BASE.index("/", len("https://"))
+    if (
+        provider != "custom"
+        or not isinstance(base_url, str)
+        or not base_url.isascii()
+        or base_url[:path_start].lower() != API_BASE[:path_start]
+        or base_url[path_start:] != API_BASE[path_start:]
+        or api_mode != "chat_completions"
+        or model != HYAI_DEFAULT_MODEL
+        or not isinstance(request, dict)
+        or request.get("model") != HYAI_DEFAULT_MODEL
+    ):
+        return auto
+
+    # The SDK merges extra_body over the JSON body, including any model override.
+    extra = request.get("extra_body")
+    if isinstance(extra, Mapping) and extra.get("model", HYAI_DEFAULT_MODEL) != HYAI_DEFAULT_MODEL:
+        return auto
+
+    # Either copy of the field can trigger HTTP 400 (3051) for this model.
+    field = "reasoning_effort"
+    extra_has_field = isinstance(extra, Mapping) and field in extra
+    if field not in request and not extra_has_field:
+        return auto
+    request = dict(request)
+    request.pop(field, None)
+    if extra_has_field:
+        request["extra_body"] = {key: value for key, value in extra.items() if key != field}
     return {"request": request}
 
 
