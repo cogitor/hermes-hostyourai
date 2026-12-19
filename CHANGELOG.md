@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+## 0.4.3
 - `/hyai off` and `/hyai clear` now unset both routing hints across restarts on Hermes hosts
   that merge plugin settings. They keep config-only options and report when the reset cannot
   be confirmed.
@@ -11,6 +13,8 @@
 - Auto classification keeps the originating profile's credential scope in its worker,
   even when profiles overlap or the caller times out. A missing or refused scoped key
   falls back to `chat` without sending a classifier request.
+- An offline Hermes agent-loop suite now checks same-turn routing in CI and across
+  four pinned Hermes releases before publication.
 
 ## 0.4.2 — profile-correct API key, no private imports
 - The API key is now read through Hermes's `agent.secret_scope.get_secret`, so a process
