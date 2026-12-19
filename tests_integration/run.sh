@@ -1,18 +1,27 @@
 #!/usr/bin/env bash
-# Provision and exercise one CI matrix row in a disposable environment.
+# Provision one pinned host and run one integration suite in a disposable environment.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-if [[ $# != 4 || ! $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || ! $2 =~ ^[0-9a-f]{40}$ \
-      || ! $3 =~ ^(legacy|dispatch)$ || ! $4 =~ ^(yes|no)$ ]]; then
-  echo "Usage: bash tests_integration/run.sh vX.Y.Z <full commit SHA> <legacy|dispatch> <yes|no: validate plugin>" >&2
+if [[ ( $# != 4 && $# != 5 ) || ! $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || ! $2 =~ ^[0-9a-f]{40}$ \
+      || ! $3 =~ ^(legacy|dispatch)$ || ! $4 =~ ^(yes|no)$ \
+      || ( $# == 5 && ( $5 != agent-loop || $4 != no ) ) ]]; then
+  echo 'Usage: bash tests_integration/run.sh vX.Y.Z <full commit SHA> <legacy|dispatch> <yes|no: validate plugin> [agent-loop (no validation)]' >&2
   exit 2
 fi
-tag=$1 revision=$2 dispatch=$3 validate=$4
+tag=$1 revision=$2 dispatch=$3 validate=$4 suite=${5:-routing-reset}
 python=$(command -v python3)
 if [[ $("$python" -I -V) != 'Python 3.14.'* ]]; then
-  echo 'R6 matrix requires Python 3.14' >&2
+  echo 'Integration runner requires Python 3.14' >&2
   exit 2
+fi
+
+if [[ $suite == agent-loop ]]; then
+  if ! env -i PATH=/usr/bin:/bin bwrap --unshare-net --unshare-pid --die-with-parent \
+    --ro-bind / / --dev /dev --proc /proc -- /usr/bin/true; then
+    echo 'Agent loop requires working Bubblewrap network and PID namespaces' >&2
+    exit 1
+  fi
 fi
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/hyai-matrix.XXXXXXXX")
@@ -42,6 +51,17 @@ isolated "$python" -I -m venv "$scratch/bootstrap"
 isolated "$scratch/bootstrap/bin/python" -I -m pip --disable-pip-version-check install --only-binary=:all: uv==0.13.5
 isolated UV_PROJECT_ENVIRONMENT="$venv" "$scratch/bootstrap/bin/uv" sync --project "$source_dir" \
   --locked --no-default-groups --no-managed-python --python "$python"
+
+if [[ $suite == agent-loop ]]; then
+  # The parent launcher's fresh home is separate from provisioning. The harness
+  # launches every scenario in its own network-denied Bubblewrap sandbox.
+  mkdir "$scratch/loop-home"
+  env -i PATH=/usr/bin:/bin HOME="$scratch/loop-home" HERMES_HOME="$scratch/loop-home" \
+    TMPDIR="$scratch/tmp" "$venv/bin/python" -I -B tests_integration/test_same_turn_agent_loop.py \
+    --source "$source_dir" --revision "$revision" --dispatch "$dispatch"
+  exit 0
+fi
+
 isolated "$venv/bin/python" -I -B tests_integration/test_routing_reset.py \
   --source "$source_dir" --revision "$revision" --dispatch "$dispatch"
 
